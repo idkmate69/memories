@@ -4,7 +4,7 @@ A private, bilingual (Arabic RTL + English) space for **Hozy** and **Malak**: ch
 
 > **Live now:** PWA — **https://idkmate69.github.io/memories/** · Windows installer — **https://github.com/idkmate69/memories/releases/latest** · Source — **https://github.com/idkmate69/memories**
 >
-> **Current status:** fully working in **local mock mode** (no server or accounts required). Real cloud sync, Web Push and multi-device accounts plug into the same `Backend` interface once Supabase credentials are supplied. See [Going live with Supabase](#going-live-with-supabase).
+> **Current status:** the live build runs in **local mock mode** (no server or accounts required, data stays on each device). The **Supabase cloud adapter is implemented** (`src/backend/cloud.ts` + `supabase/schema.sql` + `scripts/supabase-setup.mjs`); it switches on as soon as the project URL and anon key are placed in `.env` and the app is rebuilt. See [Going live with Supabase](#going-live-with-supabase).
 
 ---
 
@@ -114,17 +114,36 @@ As described in `AGENTS.md`:
 
 ## Going live with Supabase
 
-The app talks to data only through the `Backend` interface (`src/backend/mock.ts`). The factory in `src/backend/index.ts` currently always returns the mock backend and reports `cloud` mode when `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` are present. To finish cloud mode we need:
+The app talks to data only through the `Backend` interface (`src/backend/mock.ts`). The factory in `src/backend/index.ts` returns:
 
-1. **Supabase project URL + anon (publishable) key** — copied into `.env` (never committed; template in `.env.example`).
-2. Two auth users (or permission to create them via the admin API): `hozy_501` and `6oo6il`, with first-login temporary passwords (Malak picks her own right after her first sign-in).
-3. Recommended Supabase setup the cloud adapter will use:
-   - Tables: `profiles`, `messages`, `gifts`, `stickers`, `notifications`, `devices`, `user_settings`, `github_reads` — all protected by Row Level Security so each user only reads their own notifications/settings and the single DM chat between the two accounts.
-   - Realtime enabled on `messages`, `gifts`, `notifications`, `profiles`, `user_settings`.
-   - Storage bucket `memories-media` for photos, videos, voice notes and files.
-   - A small Edge Function + VAPID keys for Web Push to registered devices.
+- **`CloudBackend`** (`src/backend/cloud.ts`) when `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` are set: Supabase Auth, Postgres with Row Level Security, Realtime `postgres_changes`, and the private `memories-media` Storage bucket.
+- **`MockBackend`** otherwise (local demo mode, per device).
 
-What we still need from you when you're ready: the Supabase URL + anon key, the two account emails/passwords (or a service-role key used once locally to create them — never committed), and real Discord usernames / avatars if you want them shown. Everything else already works locally.
+### One-time setup (≈5 minutes)
+
+1. Create a Supabase project (region close to you) and wait for the database to finish provisioning.
+2. Open **SQL Editor** → paste the whole of [`supabase/schema.sql`](supabase/schema.sql) → **Run**. It is idempotent and creates: tables (`profiles`, `user_settings`, `messages`, `gifts`, `stickers`, `notifications`, `devices`, `github_state`), RLS policies, the `toggle_reaction` / `mark_password_changed` RPCs, Realtime publication and the private `memories-media` bucket with its storage policies.
+3. In **Project Settings → API Keys**, copy the Project URL and the **anon / publishable** key into `.env` (template: `.env.example`). Also put the **service_role / secret** key there for the next step only.
+4. Run `node scripts/supabase-setup.mjs` once. It creates the two auth users, their profiles and default settings:
+   - `hozy_501` → `hozy_501@memories.local` (default password `Hozy@Memories2026`, override with `HOZY_PASSWORD`)
+   - `6oo6il` → `6oo6il@memories.local` (default temporary password `Malak@2026`, override with `MALAK_PASSWORD`; she is forced to pick her own on first login)
+5. Remove `SUPABASE_SERVICE_ROLE_KEY` from `.env` (only the setup script uses it).
+6. Build with the two `VITE_` values present: `npm run build` (PWA), `npm run pages:publish` (GitHub Pages) and `npm run electron:build` (Windows installer).
+7. In **Authentication → Sign In / Providers**, turn off new user sign-ups: the only two members are the accounts created by the setup script.
+
+### How cloud mode works
+
+- **Sign-in:** the username is mapped to `<username>@memories.local`; the app never asks for an e-mail. Passwords are handled by Supabase Auth; the temporary-password first-login prompt uses `profiles.must_change_password` and the `mark_password_changed()` RPC.
+- **Security:** every table has RLS enabled. Members only see the single DM, their own notifications/devices/stickers; gift and surprise notifications can only be created by their sender; anonymous requests get nothing. The publishable key is safe to ship; the service role key must never be committed or shipped (the setup script is its only consumer).
+- **Realtime:** message sends, read receipts, reactions, gifts, notifications, presence heartbeats and profile/settings edits are pushed to the other device via `postgres_changes`; a debounced snapshot reload keeps the existing synchronous `getDb()` UI working unchanged.
+- **Presence / last seen:** `profiles.last_seen_at` is refreshed every 5 s while signed in; "last seen" shows the latest heartbeat.
+- **Media:** photos, videos, voice notes, files, stickers and the chat background are uploaded to the private `memories-media` bucket (`sb:<uid>/<key>` refs) and resolved on demand to 1-hour signed URLs; this device's own uploads are also cached in IndexedDB for instant display.
+- **Mock-only controls in cloud mode:** the quick demo-login buttons and "Reset demo data" are hidden; signing out is the only way to end a cloud session.
+
+### Still pending after Supabase is connected
+
+- **Web Push while the app is closed** (phone PWA): needs VAPID keys + a small Edge Function that sends pushes when a notification row is inserted for a device with `push = true`. Until then notifications arrive while the app is open, plus Windows toasts from the desktop app.
+- **Re-publishing** the PWA and installer with the real `VITE_` keys so the live build switches from mock mode to cloud mode.
 
 ---
 
@@ -135,10 +154,13 @@ Memories/
 ├─ electron/               Electron main + preload + tray/icon assets
 ├─ electron-builder.yml    Windows NSIS packaging config
 ├─ public/                 manifest.webmanifest, sw.js, icons
+├─ supabase/schema.sql     Cloud schema: tables, RLS, RPCs, Realtime, private Storage bucket
 ├─ scripts/make-ico.mjs    Builds build/icon.ico from the 256px PNG
 ├─ scripts/publish-pages.mjs  Builds dist/ and pushes it to the gh-pages branch
+├─ scripts/supabase-setup.mjs One-time: creates the two auth users, profiles and settings
 ├─ src/
-│  ├─ backend/             types.ts, seed.ts, mock.ts (Backend impl), index.ts (factory)
+│  ├─ backend/             types.ts, seed.ts, mock.ts + cloud.ts (Backend impls),
+│  │                       supabaseClient.ts, index.ts (factory / mode switch)
 │  ├─ components/          Sheet, ConfirmDialog, Avatar, PresenceDot, ScreenHeader, GithubMark, ChangePasswordPrompt
 │  ├─ i18n/                ar + en dictionaries, I18nProvider, useI18n
 │  ├─ lib/                 mediaStore (IndexedDB), notificationsText, sound, templates,

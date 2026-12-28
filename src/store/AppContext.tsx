@@ -24,7 +24,7 @@ import { defaultSettings, displayName } from '../lib/format';
 import { defaultNotificationPrefs } from '../lib/format';
 import { describeNotification } from '../lib/notificationsText';
 import { fetchGitHubGifts, type GitHubGift } from '../lib/github';
-import { GITHUB_GIFTS_ACCOUNT } from '../backend/seed';
+import { GITHUB_GIFTS_ACCOUNT, SEED_USERNAMES } from '../backend/seed';
 import { useI18n } from '../i18n';
 import { playChime } from '../lib/sound';
 import { platformName } from '../lib/utils';
@@ -284,7 +284,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   );
   const notifUnread = notifications.filter((n) => !n.readAt).length;
   const unreadGh = useMemo(() => {
-    if (!freshUser || freshUser.id === 'hozy') return 0;
+    if (!freshUser || freshUser.username === SEED_USERNAMES.hozy) return 0;
     return githubGifts.filter((g) => !db.githubRead[`${freshUser.id}::${g.id}`]).length;
   }, [githubGifts, db.githubRead, freshUser]);
   const giftsUnread = giftsReceived.filter((g) => !g.readAt).length + unreadGh;

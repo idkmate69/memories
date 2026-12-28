@@ -54,6 +54,8 @@ export interface Backend {
   deleteSticker(id: string, ownerId: string): Promise<void>;
   setDevicePush(userId: string, deviceId: string, push: boolean): Promise<void>;
   resetDemo(): Promise<void>;
+  /** Resolve a stored media reference to something displayable (mock refs are local; cloud refs are signed). */
+  resolveMediaUrl(ref: string): Promise<string | undefined>;
 }
 
 const AUTO_REPLIES: Record<string, { ar: string[]; en: string[] }> = {
@@ -635,6 +637,11 @@ export class MockBackend implements Backend {
       dev.push = push;
       this.persist();
     }
+  }
+
+  async resolveMediaUrl(ref: string): Promise<string | undefined> {
+    // Mock media lives in IndexedDB (`media:*`) or inline data URLs; nothing remote to sign.
+    return ref || undefined;
   }
 
   async resetDemo(): Promise<void> {

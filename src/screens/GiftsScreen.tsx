@@ -9,6 +9,7 @@ import { formatRelative } from '../lib/format';
 import type { Gift as GiftType } from '../backend/types';
 import type { GitHubGift } from '../lib/github';
 import { cx } from '../lib/utils';
+import { SEED_USERNAMES } from '../backend/seed';
 
 interface Props {
   onBell: () => void;
@@ -26,7 +27,9 @@ export function GiftsScreen({ onBell, onCompose, onOpenGift, onOpenGithubGift }:
   } = app;
   const [tab, setTab] = useState<'mine' | 'received'>('received');
 
-  const ghForMe = user?.id === 'hozy';
+  // GitHub Pages gifts are prepared by Hozy (the idkmate69 account): he curates them in "Mine",
+  // Malak discovers them in "Received". Match by username so it works for cloud (uuid) accounts too.
+  const ghForMe = user?.username === SEED_USERNAMES.hozy;
   const ghVisible = ghForMe ? tab === 'mine' : tab === 'received';
 
   if (!user || !partner) return null;
@@ -95,7 +98,7 @@ export function GiftsScreen({ onBell, onCompose, onOpenGift, onOpenGithubGift }:
               {githubGifts.length > 0 && (
                 <div className="flex flex-col gap-2.5">
                   {githubGifts.map((g) => {
-                    const unread = user.id !== 'hozy' && !ghIsRead(g.id);
+                    const unread = user.username !== SEED_USERNAMES.hozy && !ghIsRead(g.id);
                     return (
                       <button
                         key={g.id}

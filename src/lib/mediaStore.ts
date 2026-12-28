@@ -1,3 +1,5 @@
+import { backendMode, cloudUploadMedia } from '../backend';
+
 const DB_NAME = 'memories-media';
 const STORE = 'blobs';
 
@@ -56,9 +58,22 @@ export async function deleteBlob(key: string): Promise<void> {
   db.close();
 }
 
-/** Store a Blob and return a media ref (`media:<key>`). */
+/**
+ * Store a Blob and return a media ref.
+ * - Mock mode: kept in IndexedDB, ref is `media:<key>`.
+ * - Cloud mode: cached in IndexedDB for instant display on this device and uploaded to the
+ *   private Supabase Storage bucket, ref is `sb:<uid>/<key>` (resolved to signed URLs on demand).
+ */
 export async function uploadBlob(blob: Blob): Promise<string> {
   const key = newId('m');
+  if (backendMode() === 'cloud') {
+    try {
+      await putBlob(blob, key);
+    } catch {
+      /* local cache is a bonus, not required */
+    }
+    return cloudUploadMedia(blob, key);
+  }
   return putBlob(blob, key);
 }
 

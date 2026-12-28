@@ -240,7 +240,9 @@ function GiftMediaItem({ refStr, rounded = 20, ink }: { refStr: string; rounded?
     let objectUrl: string | undefined;
     (async () => {
       const isVideoHint = refStr.startsWith('data:video') || /\.(mp4|webm|mov|m4v|ogv)(\?|$)/i.test(refStr);
-      if (!refStr.startsWith('media:')) {
+      // Local IndexedDB refs (`media:*`) and private cloud refs (`sb:*`) are resolved to Blobs;
+      // data URLs / http(s) URLs can be used directly.
+      if (!refStr.startsWith('media:') && !refStr.startsWith('sb:')) {
         setState({ url: refStr, video: isVideoHint });
         return;
       }
