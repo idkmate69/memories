@@ -1,0 +1,34 @@
+appId: com.hozy.memories
+productName: Memories
+copyright: Copyright © 2026 Hozy
+directories:
+  output: release
+  buildResources: build
+files:
+  - dist/**/*
+  - electron/**/*
+  - package.json
+asar: true
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+  icon: build/icon.ico
+  artifactName: Memories-Setup-${version}.${ext}
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Memories
+  uninstallDisplayName: Memories
+  deleteAppDataOnUninstall: false
+  runAfterFinish: true
+extraResources:
+  - from: electron/assets
+    to: assets
+    filter:
+      - "**/*"
+publish: null
