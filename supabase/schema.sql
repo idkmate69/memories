@@ -178,6 +178,45 @@ $$;
 revoke all on function public.toggle_reaction(text, text) from public;
 grant execute on function public.toggle_reaction(text, text) to authenticated;
 
+-- "Partner is online" notification. The app tells the signed-in member that their partner just
+-- came online: the recipient is always auth.uid() and the actor is the other member. Runs as
+-- definer so the strict actor_id = auth.uid() insert policy for direct inserts stays untouched.
+create or replace function public.notify_partner_online()
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  me uuid := auth.uid();
+  other uuid;
+  online_pref text;
+begin
+  if me is null or not exists (select 1 from public.profiles where id = me) then
+    raise exception 'not a member';
+  end if;
+  select data -> 'notifications' ->> 'online' into online_pref from public.user_settings where user_id = me;
+  if online_pref = 'false' then
+    return;
+  end if;
+  select id into other from public.profiles where id <> me order by created_at limit 1;
+  if other is null then
+    return;
+  end if;
+  if exists (
+    select 1 from public.notifications
+     where user_id = me and kind = 'online' and actor_id = other
+       and created_at > now() - interval '60 seconds'
+  ) then
+    return;
+  end if;
+  insert into public.notifications (id, user_id, kind, actor_id, created_at, read_at)
+  values ('ntf-' || replace(gen_random_uuid()::text, '-', ''), me, 'online', other, now(), null);
+end;
+$$;
+revoke all on function public.notify_partner_online() from public;
+grant execute on function public.notify_partner_online() to authenticated;
+
 -- ---------------------------------------------------------------------------
 -- Row Level Security
 -- ---------------------------------------------------------------------------

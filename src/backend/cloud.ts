@@ -371,21 +371,29 @@ export class CloudBackend implements Backend {
 
   private subscribeRealtime(): void {
     this.unsubscribeRealtime();
-    try {
-      void this.supa.realtime.setAuth().catch(() => {});
-    } catch {
-      /* older clients: auth is applied automatically */
-    }
-    let ch = this.supa.channel('memories-cloud');
-    for (const table of FULL_TABLES) {
-      ch = ch.on('postgres_changes', { event: '*', schema: 'public', table }, () => this.scheduleReload('all'));
-    }
-    for (const table of LIGHT_TABLES) {
-      ch = ch.on('postgres_changes', { event: '*', schema: 'public', table }, () => this.scheduleReload('light'));
-    }
-    this.channel = ch.subscribe((status: string) => {
-      if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') console.warn('[memories] realtime:', status);
-    });
+    const selfId = this.activeUserId;
+    void (async () => {
+      // Hand the signed-in user's JWT to the Realtime socket *before* joining the channel;
+      // otherwise postgres_changes is authorized as anon and RLS silently filters every event.
+      try {
+        const { data } = await this.supa.auth.getSession();
+        const token = data.session?.access_token;
+        if (token) await this.supa.realtime.setAuth(token);
+      } catch {
+        /* older clients: auth is applied automatically on join */
+      }
+      if (!selfId || this.activeUserId !== selfId) return; // signed out while waiting
+      let ch = this.supa.channel('memories-cloud');
+      for (const table of FULL_TABLES) {
+        ch = ch.on('postgres_changes', { event: '*', schema: 'public', table }, () => this.scheduleReload('all'));
+      }
+      for (const table of LIGHT_TABLES) {
+        ch = ch.on('postgres_changes', { event: '*', schema: 'public', table }, () => this.scheduleReload('light'));
+      }
+      this.channel = ch.subscribe((status: string) => {
+        if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') console.warn('[memories] realtime:', status);
+      });
+    })();
   }
 
   private unsubscribeRealtime(): void {
@@ -735,21 +743,22 @@ export class CloudBackend implements Backend {
   }
 
   async notifyOnline(userId: string, actorId: string): Promise<void> {
+    // "Your partner just came online": the recipient is always the signed-in member and the
+    // actor is the partner. The row is created by the notify_partner_online() definer RPC so
+    // direct inserts can keep requiring actor_id = auth.uid() (no forged notifications).
+    if (!userId || !actorId || userId !== this.activeUserId) return;
     const prefs = (this.db.settings[userId] ?? defaultSettings()).notifications;
     if (!prefs.online) return;
     const recent = this.db.notifications.find(
       (n) => n.userId === userId && n.kind === 'online' && n.actorId === actorId && Date.now() - n.createdAt < 60000
     );
     if (recent) return;
-    const { error } = await this.supa.from('notifications').insert({
-      id: uid('ntf'),
-      user_id: userId,
-      kind: 'online',
-      actor_id: actorId,
-      created_at: toIso(Date.now()),
-      read_at: null,
-    });
-    if (!error) await this.reloadOrWarn();
+    const { error } = await this.supa.rpc('notify_partner_online');
+    if (error) {
+      console.warn('[memories] notifyOnline:', error.message);
+      return;
+    }
+    await this.reloadOrWarn();
   }
 
   /* ------------------------------ gifts ------------------------------ */

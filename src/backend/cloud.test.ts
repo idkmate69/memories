@@ -335,6 +335,27 @@ class FakeClient {
       msg.reactions = reactions;
       return { data: reactions, error: null };
     }
+    if (fn === 'notify_partner_online' && this.session) {
+      const me = this.session.user.id;
+      const other = this.db.tables.profiles.find((p) => p.id !== me);
+      const settings = this.db.tables.user_settings.find((s) => s.user_id === me);
+      if (other && settings?.data?.notifications?.online !== false) {
+        const recent = this.db.tables.notifications.find(
+          (n) => n.user_id === me && n.kind === 'online' && n.actor_id === other.id && Date.now() - Date.parse(n.created_at) < 60000
+        );
+        if (!recent) {
+          this.db.tables.notifications.push({
+            id: `ntf-fake-${this.db.tables.notifications.length}`,
+            user_id: me,
+            kind: 'online',
+            actor_id: other.id,
+            created_at: new Date().toISOString(),
+            read_at: null,
+          });
+        }
+      }
+      return { data: null, error: null };
+    }
     return { data: null, error: null };
   }
 
@@ -448,6 +469,7 @@ describe('CloudBackend against an in-memory fake', () => {
     const m = new CloudBackend(malakClient as unknown as SupabaseClient);
     await h.login('hozy_501', 'Hozy@Memories2026');
     await m.login('6oo6il', 'Malak@2026');
+    await wait(20); // subscribeRealtime awaits the session token before joining the channel
     connect(h, hozyClient);
     connect(m, malakClient);
 
@@ -548,9 +570,18 @@ describe('CloudBackend against an in-memory fake', () => {
     expect(malak.getDb().githubHidden).toContain(`${MALAK_ID}::repo-2`);
     expect(db.tables.github_state).toHaveLength(2);
 
-    // online ping for self, de-duplicated within a minute
+    // online ping for self, de-duplicated within a minute (definer RPC: recipient = me, actor = partner)
     await hozy.notifyOnline(HOZY_ID, MALAK_ID);
     await hozy.notifyOnline(HOZY_ID, MALAK_ID);
+    const onlineN = db.tables.notifications.filter((n) => n.user_id === HOZY_ID && n.kind === 'online');
+    expect(onlineN).toHaveLength(1);
+    expect(onlineN[0].actor_id).toBe(MALAK_ID);
+    // cannot be used to drop an online notification into the partner's inbox
+    await hozy.notifyOnline(MALAK_ID, HOZY_ID);
+    expect(db.tables.notifications.filter((n) => n.user_id === MALAK_ID && n.kind === 'online')).toHaveLength(0);
+    // the recipient's own "partner online" toggle turns it off
+    await hozy.updateSettings(HOZY_ID, (s) => ({ ...s, notifications: { ...s.notifications, online: false } }));
+    await hozy.notifyOnline(HOZY_ID, MALAK_ID); // still within the minute? no row regardless
     expect(db.tables.notifications.filter((n) => n.user_id === HOZY_ID && n.kind === 'online')).toHaveLength(1);
   });
 

@@ -4,7 +4,7 @@ A private, bilingual (Arabic RTL + English) space for **Hozy** and **Malak**: ch
 
 > **Live now:** PWA — **https://idkmate69.github.io/memories/** · Windows installer — **https://github.com/idkmate69/memories/releases/latest** · Source — **https://github.com/idkmate69/memories**
 >
-> **Current status:** the live build runs in **local mock mode** (no server or accounts required, data stays on each device). The **Supabase cloud adapter is implemented** (`src/backend/cloud.ts` + `supabase/schema.sql` + `scripts/supabase-setup.mjs`); it switches on as soon as the project URL and anon key are placed in `.env` and the app is rebuilt. See [Going live with Supabase](#going-live-with-supabase).
+> **Current status:** **live in cloud mode** — the PWA (and the v1.1 installer) is connected to Supabase (project `fnsiocjksqxwwlhobvyj`, region `eu-west-1`): real accounts, shared messages/gifts, Realtime sync and private media Storage. Without `VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY` the app still builds and runs in **local mock mode** (data stays on each device). See [Going live with Supabase](#going-live-with-supabase).
 
 ---
 
@@ -122,7 +122,7 @@ The app talks to data only through the `Backend` interface (`src/backend/mock.ts
 ### One-time setup (≈5 minutes)
 
 1. Create a Supabase project (region close to you) and wait for the database to finish provisioning.
-2. Open **SQL Editor** → paste the whole of [`supabase/schema.sql`](supabase/schema.sql) → **Run**. It is idempotent and creates: tables (`profiles`, `user_settings`, `messages`, `gifts`, `stickers`, `notifications`, `devices`, `github_state`), RLS policies, the `toggle_reaction` / `mark_password_changed` RPCs, Realtime publication and the private `memories-media` bucket with its storage policies.
+2. Open **SQL Editor** → paste the whole of [`supabase/schema.sql`](supabase/schema.sql) → **Run**. It is idempotent and creates: tables (`profiles`, `user_settings`, `messages`, `gifts`, `stickers`, `notifications`, `devices`, `github_state`), RLS policies, the `toggle_reaction` / `mark_password_changed` / `notify_partner_online` RPCs, Realtime publication and the private `memories-media` bucket with its storage policies.
 3. In **Project Settings → API Keys**, copy the Project URL and the **anon / publishable** key into `.env` (template: `.env.example`). Also put the **service_role / secret** key there for the next step only.
 4. Run `node scripts/supabase-setup.mjs` once. It creates the two auth users, their profiles and default settings:
    - `hozy_501` → `hozy_501@memories.local` (default password `Hozy@Memories2026`, override with `HOZY_PASSWORD`)
@@ -134,16 +134,16 @@ The app talks to data only through the `Backend` interface (`src/backend/mock.ts
 ### How cloud mode works
 
 - **Sign-in:** the username is mapped to `<username>@memories.local`; the app never asks for an e-mail. Passwords are handled by Supabase Auth; the temporary-password first-login prompt uses `profiles.must_change_password` and the `mark_password_changed()` RPC.
-- **Security:** every table has RLS enabled. Members only see the single DM, their own notifications/devices/stickers; gift and surprise notifications can only be created by their sender; anonymous requests get nothing. The publishable key is safe to ship; the service role key must never be committed or shipped (the setup script is its only consumer).
+- **Security:** every table has RLS enabled. Members only see the single DM, their own notifications/devices/stickers; gift and surprise notifications can only be created by their sender; anonymous requests get nothing. Reactions are toggled through a row-locked `toggle_reaction()` RPC, and the "your partner is online" notification is created by the `notify_partner_online()` definer RPC (recipient = caller, actor = the other member), so direct notification inserts still require `actor_id = auth.uid()`. The publishable key is safe to ship; the service role key and the Management PAT must never be committed or shipped — locally they live only in gitignored `secrets/`.
 - **Realtime:** message sends, read receipts, reactions, gifts, notifications, presence heartbeats and profile/settings edits are pushed to the other device via `postgres_changes`; a debounced snapshot reload keeps the existing synchronous `getDb()` UI working unchanged.
 - **Presence / last seen:** `profiles.last_seen_at` is refreshed every 5 s while signed in; "last seen" shows the latest heartbeat.
 - **Media:** photos, videos, voice notes, files, stickers and the chat background are uploaded to the private `memories-media` bucket (`sb:<uid>/<key>` refs) and resolved on demand to 1-hour signed URLs; this device's own uploads are also cached in IndexedDB for instant display.
 - **Mock-only controls in cloud mode:** the quick demo-login buttons and "Reset demo data" are hidden; signing out is the only way to end a cloud session.
 
-### Still pending after Supabase is connected
+### Still pending
 
-- **Web Push while the app is closed** (phone PWA): needs VAPID keys + a small Edge Function that sends pushes when a notification row is inserted for a device with `push = true`. Until then notifications arrive while the app is open, plus Windows toasts from the desktop app.
-- **Re-publishing** the PWA and installer with the real `VITE_` keys so the live build switches from mock mode to cloud mode.
+- **Web Push while the app is closed** (phone PWA): needs VAPID keys + a small Edge Function that sends pushes when a notification row is inserted for a device with `push = true`. Until then notifications arrive while the app is open (Realtime), plus Windows toasts from the desktop app.
+- **Keep `gh-pages` in sync** whenever the app changes: `npm run pages:publish` rebuilds with the `.env` present on the machine and force-pushes `gh-pages`.
 
 ---
 
