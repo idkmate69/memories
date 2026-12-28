@@ -1,18 +1,18 @@
 #!/usr/bin/env node
 // Builds the web app and publishes dist/ to the gh-pages branch (GitHub Pages source).
 // Usage: npm run pages:publish
-import { execFileSync } from 'node:child_process';
+import { execFileSync, execSync } from 'node:child_process';
 import { cpSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 const root = resolve(import.meta.dirname, '..');
-const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
 
 const run = (cmd, args, cwd = root) =>
   execFileSync(cmd, args, { cwd, stdio: 'inherit', env: process.env });
 
-run(npm, ['run', 'build']);
+// Through the shell so it works with npm.cmd on Windows as well.
+execSync('npm run build', { cwd: root, stdio: 'inherit', env: process.env });
 const remote = execFileSync('git', ['remote', 'get-url', 'origin'], { cwd: root, encoding: 'utf8' }).trim();
 
 const stage = mkdtempSync(join(tmpdir(), 'memories-pages-'));
