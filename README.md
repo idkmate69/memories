@@ -2,7 +2,7 @@
 
 A private, bilingual (Arabic RTL + English) space for **Hozy** and **Malak**: chat, gifts, surprises, stickers, and memories — as an installable **PWA** on her phone and a **Windows desktop app** (`.exe`) on her PC.
 
-> **Live now:** PWA — **https://hozy-501.github.io/memories/** · Windows installer — **https://github.com/Hozy-501/memories/releases/latest** · Source — **https://github.com/Hozy-501/memories**
+> **Live now:** PWA — **https://idkmate69.github.io/memories/** · Windows installer — **https://github.com/idkmate69/memories/releases/latest** · Source — **https://github.com/idkmate69/memories**
 >
 > **Current status:** fully working in **local mock mode** (no server or accounts required). Real cloud sync, Web Push and multi-device accounts plug into the same `Backend` interface once Supabase credentials are supplied. See [Going live with Supabase](#going-live-with-supabase).
 
@@ -92,7 +92,7 @@ In mock mode the desktop app stores its data under its own Electron user-data fo
 
 ## PWA on her phone
 
-1. The app is hosted on **GitHub Pages** at **https://hozy-501.github.io/memories/**, served from the **`gh-pages`** branch (root `/`). `npm run pages:publish` rebuilds `dist/` and force-pushes it to `gh-pages` with a `.nojekyll` file. Pages is configured with "Deploy from a branch" → `gh-pages` → `/ (root)`.
+1. The app is hosted on **GitHub Pages** at **https://idkmate69.github.io/memories/**, served from the **`gh-pages`** branch (root `/`). `npm run pages:publish` rebuilds `dist/` and force-pushes it to `gh-pages` with a `.nojekyll` file. Pages is configured with "Deploy from a branch" → `gh-pages` → `/ (root)`.
 2. On the phone, open the HTTPS URL in Chrome → menu → **Add to Home screen / Install app**. The manifest (`public/manifest.webmanifest`) is standalone, portrait, with 192/512/maskable icons and shortcuts to Messages and Gifts.
 3. `public/sw.js` caches the app shell and hashed assets for offline/open-again use and already contains `push` / `notificationclick` handlers for when Web Push is connected.
 
