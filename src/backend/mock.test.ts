@@ -488,6 +488,70 @@ describe('stickers, github gifts & demo reset', () => {
     expect(localStorage.getItem('memories:notified')).toBeNull();
   });
 
+  it('publishes studio stickers, keeps saved copies and removes saved copies after unpublish', async () => {
+    await backend.login('hozy_501', HOZY.password);
+    const st = await backend.saveSticker('hozy', 'حلقة', 'media:x', { kind: 'video', mime: 'video/webm', duration: 4.5 });
+    expect(st).toMatchObject({ kind: 'video', mime: 'video/webm', duration: 4.5, isPublic: false });
+    await backend.saveSticker('hozy', 'منشور', 'media:y', { publish: true });
+    let db = backend.getDb();
+    expect(db.stickers.filter((s) => s.isPublic).length).toBeGreaterThanOrEqual(3);
+    const pub = db.stickers.find((s) => s.name === 'منشور')!;
+    expect(pub.publishedAt).toBeTypeOf('number');
+
+    // non-owner cannot unpublish
+    await backend.updateStickerPublish(pub.id, 'malak', false);
+    expect(backend.getDb().stickers.find((s) => s.id === pub.id)?.isPublic).toBe(true);
+    await backend.updateStickerPublish(pub.id, 'hozy', false);
+    db = backend.getDb();
+    expect(db.stickers.find((s) => s.id === pub.id)).toMatchObject({ isPublic: false });
+    expect(db.stickers.find((s) => s.id === pub.id)?.publishedAt).toBeUndefined();
+    await backend.updateStickerPublish(pub.id, 'hozy', true);
+    expect(backend.getDb().stickers.find((s) => s.id === pub.id)?.isPublic).toBe(true);
+
+    const saved = await backend.saveSavedSticker('malak', {
+      name: 'نسخة', media: 'media:y', sourceStickerId: pub.id, sourceOwnerId: 'hozy', kind: 'image', mime: 'image/png',
+    });
+    expect(saved).toMatchObject({ ownerId: 'malak', sourceStickerId: pub.id, sourceOwnerId: 'hozy' });
+    // original deleted → saved copy stays
+    await backend.deleteSticker(pub.id, 'hozy');
+    expect(backend.getDb().stickers.some((s) => s.id === pub.id)).toBe(false);
+    expect(backend.getDb().savedStickers.some((s) => s.id === saved.id)).toBe(true);
+    // another user cannot delete Malak's saved copy
+    await backend.deleteSavedSticker(saved.id, 'hozy');
+    expect(backend.getDb().savedStickers.some((s) => s.id === saved.id)).toBe(true);
+    await backend.deleteSavedSticker(saved.id, 'malak');
+    expect(backend.getDb().savedStickers.some((s) => s.id === saved.id)).toBe(false);
+  });
+
+  it('creates reports with a 3–5 minute grace timer and restricts admin actions to Hozy', async () => {
+    await backend.login(MALAK.username, MALAK.password);
+    // Malak's seeded sparkle sticker is public; Hozy's seeded heart is public too.
+    const hozySticker = backend.getDb().stickers.find((s) => s.ownerId === 'hozy' && s.isPublic)!;
+    await expect(backend.createReport('hozy', { targetType: 'sticker', targetId: hozySticker.id, reason: 'spam' })).rejects.toThrow('CANNOT_REPORT_OWN');
+    const rep = await backend.createReport('malak', { targetType: 'sticker', targetId: hozySticker.id, reason: 'bullying', details: '  كلام جارح  ' });
+    expect(rep).toMatchObject({ reporterId: 'malak', targetId: hozySticker.id, targetOwnerId: 'hozy', reason: 'bullying', details: 'كلام جارح', status: 'open' });
+    expect(rep.hideAt - rep.createdAt).toBeGreaterThanOrEqual(180000);
+    expect(rep.hideAt - rep.createdAt).toBeLessThanOrEqual(300000);
+    await expect(backend.createReport('malak', { targetType: 'sticker', targetId: hozySticker.id, reason: 'spam' })).rejects.toThrow('DUPLICATE_REPORT');
+
+    // Malak is not admin
+    await expect(backend.dismissReport(rep.id, 'malak')).rejects.toThrow('FORBIDDEN');
+    await expect(backend.removeReportedSticker(rep.id, 'malak')).rejects.toThrow('FORBIDDEN');
+
+    // Hozy dismisses → report closed, sticker stays public
+    await backend.dismissReport(rep.id, 'hozy');
+    expect(backend.getDb().reports.find((r) => r.id === rep.id)).toMatchObject({ status: 'dismissed', resolvedBy: 'hozy' });
+    expect(backend.getDb().stickers.find((s) => s.id === hozySticker.id)?.isPublic).toBe(true);
+
+    // A new report can be opened after dismissal; admin takedown unpublishes and resolves all open reports.
+    const rep2 = await backend.createReport('malak', { targetType: 'sticker', targetId: hozySticker.id, reason: 'violence' });
+    await backend.removeReportedSticker(rep2.id, 'hozy');
+    const db = backend.getDb();
+    expect(db.stickers.find((s) => s.id === hozySticker.id)).toMatchObject({ isPublic: false });
+    expect(db.reports.find((r) => r.id === rep2.id)).toMatchObject({ status: 'removed', resolvedBy: 'hozy' });
+    await expect(backend.createReport('malak', { targetType: 'sticker', targetId: hozySticker.id, reason: 'spam' })).rejects.toThrow('STICKER_NOT_FOUND');
+  });
+
   it('notifies subscribers when data changes and stops after unsubscribe', async () => {
     const cb = vi.fn();
     const unsub = backend.subscribe(cb);

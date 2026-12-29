@@ -11,7 +11,14 @@ import type {
   Message,
   NewGiftInput,
   NewMessageInput,
+  NewReportInput,
+  NewSavedStickerInput,
+  Report,
+  ReportReason,
+  SavedSticker,
   Sticker,
+  StickerKind,
+  StickerOptions,
   User,
   UserSettings,
 } from './types';
@@ -28,7 +35,7 @@ const HEARTBEAT_MS = 5000;
 const RELOAD_DEBOUNCE_MS = 180;
 
 /** Tables whose changes require a full reload of the snapshot. */
-const FULL_TABLES = ['messages', 'gifts', 'stickers', 'notifications', 'devices', 'github_state'] as const;
+const FULL_TABLES = ['messages', 'gifts', 'stickers', 'saved_stickers', 'reports', 'notifications', 'devices', 'github_state'] as const;
 /** Tables that only affect profiles / settings (heartbeats, nickname, prefs). */
 const LIGHT_TABLES = ['profiles', 'user_settings'] as const;
 
@@ -62,6 +69,7 @@ export function profileToUser(r: Row): User {
     accent: String(r.accent ?? '#0fb5d6'),
     createdAt: toMs(r.created_at) ?? Date.now(),
     mustChangePassword: !!r.must_change_password,
+    isAdmin: !!r.is_admin,
   };
   const changed = toMs(r.password_changed_at);
   if (changed) u.passwordChangedAt = changed;
@@ -103,14 +111,72 @@ export function rowToGift(r: Row): Gift {
   };
 }
 
+function stickerKind(v: unknown, mime?: string): StickerKind {
+  if (v === 'video' || v === 'gif' || v === 'image') return v;
+  if (mime?.startsWith('video/')) return 'video';
+  if (mime === 'image/gif') return 'gif';
+  return 'image';
+}
+
 export function rowToSticker(r: Row): Sticker {
-  return {
+  const mime = r.mime ? String(r.mime) : undefined;
+  const kind = stickerKind(r.kind, mime);
+  const st: Sticker = {
     id: String(r.id),
     ownerId: String(r.owner_id),
     name: String(r.name ?? 'Sticker'),
     media: String(r.media ?? ''),
     createdAt: toMs(r.created_at) ?? 0,
+    kind,
+    mime: mime ?? (kind === 'video' ? 'video/webm' : kind === 'gif' ? 'image/gif' : 'image/png'),
+    isPublic: !!r.is_public,
   };
+  const dur = r.duration === null || r.duration === undefined ? undefined : Number(r.duration);
+  if (dur !== undefined && Number.isFinite(dur)) st.duration = dur;
+  const pub = toMs(r.published_at);
+  if (pub) st.publishedAt = pub;
+  return st;
+}
+
+export function rowToSavedSticker(r: Row): SavedSticker {
+  const mime = r.mime ? String(r.mime) : undefined;
+  const kind = stickerKind(r.kind, mime);
+  const saved: SavedSticker = {
+    id: String(r.id),
+    ownerId: String(r.owner_id),
+    name: String(r.name ?? 'Sticker'),
+    media: String(r.media ?? ''),
+    kind,
+    mime: mime ?? (kind === 'video' ? 'video/webm' : kind === 'gif' ? 'image/gif' : 'image/png'),
+    createdAt: toMs(r.created_at) ?? 0,
+  };
+  const dur = r.duration === null || r.duration === undefined ? undefined : Number(r.duration);
+  if (dur !== undefined && Number.isFinite(dur)) saved.duration = dur;
+  if (r.source_sticker_id) saved.sourceStickerId = String(r.source_sticker_id);
+  if (r.source_owner_id) saved.sourceOwnerId = String(r.source_owner_id);
+  return saved;
+}
+
+export function rowToReport(r: Row): Report {
+  const report: Report = {
+    id: String(r.id),
+    reporterId: String(r.reporter_id),
+    targetType: r.target_type,
+    targetId: String(r.target_id),
+    targetOwnerId: r.target_owner_id ? String(r.target_owner_id) : undefined,
+    reason: (r.reason ?? 'other') as ReportReason,
+    details: r.details ?? undefined,
+    stickerName: r.sticker_name ?? undefined,
+    stickerMedia: r.sticker_media ?? undefined,
+    stickerKind: r.sticker_kind ? stickerKind(r.sticker_kind) : undefined,
+    createdAt: toMs(r.created_at) ?? 0,
+    hideAt: toMs(r.hide_at) ?? 0,
+    status: r.status ?? 'open',
+  };
+  const resolved = toMs(r.resolved_at);
+  if (resolved) report.resolvedAt = resolved;
+  if (r.resolved_by) report.resolvedBy = String(r.resolved_by);
+  return report;
 }
 
 export function rowToNotification(r: Row): AppNotification {
@@ -161,6 +227,8 @@ function emptyCloudDb(): DBShape {
     messages: [],
     gifts: [],
     stickers: [],
+    savedStickers: [],
+    reports: [],
     notifications: [],
     devices: [],
     invites: [],
@@ -275,17 +343,19 @@ export class CloudBackend implements Backend {
 
   private async loadAll(selfId: string): Promise<void> {
     this.activeUserId = selfId;
-    const [profiles, settings, messages, gifts, stickers, notifications, devices, github] = await Promise.all([
+    const [profiles, settings, messages, gifts, stickers, savedStickers, reports, notifications, devices, github] = await Promise.all([
       this.selectRows('profiles'),
       this.selectRows('user_settings'),
       this.selectRows('messages'),
       this.selectRows('gifts'),
       this.selectRows('stickers'),
+      this.selectRows('saved_stickers'),
+      this.selectRows('reports'),
       this.selectRows('notifications'),
       this.selectRows('devices'),
       this.selectRows('github_state'),
     ]);
-    this.applyAll({ profiles, settings, messages, gifts, stickers, notifications, devices, github });
+    this.applyAll({ profiles, settings, messages, gifts, stickers, savedStickers, reports, notifications, devices, github });
     this.emit();
   }
 
@@ -295,6 +365,8 @@ export class CloudBackend implements Backend {
     messages: Row[];
     gifts: Row[];
     stickers: Row[];
+    savedStickers: Row[];
+    reports: Row[];
     notifications: Row[];
     devices: Row[];
     github: Row[];
@@ -327,6 +399,8 @@ export class CloudBackend implements Backend {
       messages: rows.messages.map(rowToMessage).sort((a, b) => a.createdAt - b.createdAt),
       gifts: rows.gifts.map(rowToGift).sort((a, b) => b.createdAt - a.createdAt),
       stickers: rows.stickers.map(rowToSticker),
+      savedStickers: rows.savedStickers.map(rowToSavedSticker).sort((a, b) => b.createdAt - a.createdAt),
+      reports: rows.reports.map(rowToReport).sort((a, b) => b.createdAt - a.createdAt),
       notifications: rows.notifications.map(rowToNotification).sort((a, b) => a.createdAt - b.createdAt),
       devices: rows.devices.map(rowToDevice),
       invites: [],
@@ -844,18 +918,38 @@ export class CloudBackend implements Backend {
 
   /* ------------------------------ stickers ------------------------------ */
 
-  async saveSticker(ownerId: string, name: string, media: string): Promise<Sticker> {
+  async saveSticker(ownerId: string, name: string, media: string, opts: StickerOptions = {}): Promise<Sticker> {
+    const now = Date.now();
+    const kind = opts.kind ?? 'image';
+    const publish = opts.publish === true;
     const row: Row = {
       id: uid('stk'),
       owner_id: ownerId,
       name: name.trim() || 'Sticker',
       media,
-      created_at: toIso(Date.now()),
+      kind,
+      mime: opts.mime ?? (kind === 'video' ? 'video/webm' : kind === 'gif' ? 'image/gif' : 'image/png'),
+      duration: opts.duration ?? null,
+      is_public: publish,
+      published_at: publish ? toIso(now) : null,
+      created_at: toIso(now),
     };
     const { error } = await this.supa.from('stickers').insert(row);
     if (error) throw new Error(error.message);
     await this.reloadOrWarn();
     return this.db.stickers.find((s) => s.id === row.id) ?? rowToSticker(row);
+  }
+
+  async updateStickerPublish(id: string, ownerId: string, publish: boolean): Promise<void> {
+    const row: Row = publish
+      ? { is_public: true, published_at: toIso(Date.now()) }
+      : { is_public: false, published_at: null };
+    const { error } = await this.supa.from('stickers').update(row).eq('id', id).eq('owner_id', ownerId);
+    if (error) {
+      console.warn('[memories] updateStickerPublish:', error.message);
+      return;
+    }
+    await this.reloadOrWarn();
   }
 
   async deleteSticker(id: string, ownerId: string): Promise<void> {
@@ -864,6 +958,80 @@ export class CloudBackend implements Backend {
       console.warn('[memories] deleteSticker:', error.message);
       return;
     }
+    await this.reloadOrWarn();
+  }
+
+  /* ------------------------------ saved stickers & reports ------------------------------ */
+
+  async saveSavedSticker(ownerId: string, input: NewSavedStickerInput): Promise<SavedSticker> {
+    const kind = input.kind ?? 'image';
+    const row: Row = {
+      id: uid('sav'),
+      owner_id: ownerId,
+      name: input.name.trim() || 'Sticker',
+      media: input.media,
+      kind,
+      mime: input.mime ?? (kind === 'video' ? 'video/webm' : kind === 'gif' ? 'image/gif' : 'image/png'),
+      duration: input.duration ?? null,
+      source_sticker_id: input.sourceStickerId ?? null,
+      source_owner_id: input.sourceOwnerId ?? null,
+      created_at: toIso(Date.now()),
+    };
+    const { error } = await this.supa.from('saved_stickers').insert(row);
+    if (error) throw new Error(error.message);
+    await this.reloadOrWarn();
+    return this.db.savedStickers.find((s) => s.id === row.id) ?? rowToSavedSticker(row);
+  }
+
+  async deleteSavedSticker(id: string, ownerId: string): Promise<void> {
+    const { error } = await this.supa.from('saved_stickers').delete().eq('id', id).eq('owner_id', ownerId);
+    if (error) {
+      console.warn('[memories] deleteSavedSticker:', error.message);
+      return;
+    }
+    await this.reloadOrWarn();
+  }
+
+  async createReport(reporterId: string, input: NewReportInput): Promise<Report> {
+    if (input.targetType !== 'sticker') throw new Error('UNSUPPORTED_REPORT');
+    const { error } = await this.supa.rpc('create_sticker_report', {
+      p_target_id: input.targetId,
+      p_reason: input.reason,
+      p_details: input.details?.trim().slice(0, 500) ?? null,
+    });
+    if (error) {
+      const msg = error.message || '';
+      for (const code of ['DUPLICATE_REPORT', 'STICKER_NOT_FOUND', 'CANNOT_REPORT_OWN', 'INVALID_REASON']) {
+        if (msg.includes(code)) throw new Error(code);
+      }
+      throw new Error(msg);
+    }
+    await this.reloadOrWarn();
+    const found = this.db.reports.find((r) => r.reporterId === reporterId && r.targetId === input.targetId && r.status === 'open');
+    if (found) return found;
+    return {
+      id: '',
+      reporterId,
+      targetType: 'sticker',
+      targetId: input.targetId,
+      reason: input.reason,
+      createdAt: Date.now(),
+      hideAt: Date.now() + 180000,
+      status: 'open',
+    };
+  }
+
+  async dismissReport(reportId: string, adminId: string): Promise<void> {
+    void adminId;
+    const { error } = await this.supa.rpc('admin_dismiss_report', { p_report_id: reportId });
+    if (error) throw new Error(error.message);
+    await this.reloadOrWarn();
+  }
+
+  async removeReportedSticker(reportId: string, adminId: string): Promise<void> {
+    void adminId;
+    const { error } = await this.supa.rpc('admin_remove_reported_sticker', { p_report_id: reportId });
+    if (error) throw new Error(error.message);
     await this.reloadOrWarn();
   }
 

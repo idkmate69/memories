@@ -412,3 +412,214 @@ create policy "memories_media_remove" on storage.objects
     bucket_id = 'memories-media'
     and (storage.foldername(name))[1] = auth.uid()::text
   );
+
+-- ---------------------------------------------------------------------------
+-- Stickers 2.0: publishing, saved copies, reports, admin dashboard
+-- Idempotent migration (safe to re-run on top of the base schema above).
+-- ---------------------------------------------------------------------------
+
+alter table public.profiles add column if not exists is_admin boolean not null default false;
+
+alter table public.stickers add column if not exists kind text not null default 'image';
+alter table public.stickers add column if not exists mime text;
+alter table public.stickers add column if not exists duration double precision;
+alter table public.stickers add column if not exists is_public boolean not null default false;
+alter table public.stickers add column if not exists published_at timestamptz;
+
+create table if not exists public.saved_stickers (
+  id text primary key,
+  owner_id uuid not null references public.profiles (id) on delete cascade,
+  name text not null default 'Sticker',
+  media text not null,
+  kind text not null default 'image',
+  mime text,
+  duration double precision,
+  source_sticker_id text,
+  source_owner_id uuid,
+  created_at timestamptz not null default now()
+);
+create index if not exists saved_stickers_owner_created_idx on public.saved_stickers (owner_id, created_at desc);
+
+create table if not exists public.reports (
+  id text primary key,
+  reporter_id uuid not null references public.profiles (id) on delete cascade,
+  target_type text not null,
+  target_id text not null,
+  target_owner_id uuid references public.profiles (id) on delete set null,
+  reason text not null,
+  details text,
+  sticker_name text,
+  sticker_media text,
+  sticker_kind text,
+  created_at timestamptz not null default now(),
+  hide_at timestamptz not null,
+  status text not null default 'open',
+  resolved_at timestamptz,
+  resolved_by uuid references public.profiles (id) on delete set null
+);
+create index if not exists reports_status_created_idx on public.reports (status, created_at desc);
+create index if not exists reports_reporter_target_idx on public.reports (reporter_id, target_id, status);
+
+-- The admin account is Hozy. Non-admin members cannot change this column:
+-- update privileges on profiles cover only nickname / avatar / accent / last_seen_at.
+create or replace function public.is_admin()
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (select 1 from public.profiles where id = auth.uid() and is_admin = true);
+$$;
+revoke all on function public.is_admin() from public;
+grant execute on function public.is_admin() to authenticated;
+
+update public.profiles set is_admin = true where username = 'hozy_501';
+
+-- Community stickers are readable by every signed-in member; private studio stickers stay owner-only.
+drop policy if exists "stickers_select_own" on public.stickers;
+drop policy if exists "stickers_select_visible" on public.stickers;
+create policy "stickers_select_visible" on public.stickers
+  for select to authenticated using (owner_id = auth.uid() or (is_public = true and public.is_member()));
+
+-- Saved copies are private to their owner and independent from the original sticker row.
+drop policy if exists "saved_stickers_select_own" on public.saved_stickers;
+create policy "saved_stickers_select_own" on public.saved_stickers
+  for select to authenticated using (owner_id = auth.uid());
+
+drop policy if exists "saved_stickers_insert_own" on public.saved_stickers;
+create policy "saved_stickers_insert_own" on public.saved_stickers
+  for insert to authenticated with check (owner_id = auth.uid());
+
+drop policy if exists "saved_stickers_update_own" on public.saved_stickers;
+create policy "saved_stickers_update_own" on public.saved_stickers
+  for update to authenticated using (owner_id = auth.uid()) with check (owner_id = auth.uid());
+
+drop policy if exists "saved_stickers_delete_own" on public.saved_stickers;
+create policy "saved_stickers_delete_own" on public.saved_stickers
+  for delete to authenticated using (owner_id = auth.uid());
+
+-- Reports: the reporter sees their own reports, the admin sees every report.
+-- Writes go through the security-definer RPCs below, so neither member can forge
+-- status changes or dismiss their own report.
+drop policy if exists "reports_select_reporter_or_admin" on public.reports;
+create policy "reports_select_reporter_or_admin" on public.reports
+  for select to authenticated using (reporter_id = auth.uid() or public.is_admin());
+
+alter table public.saved_stickers enable row level security;
+alter table public.reports enable row level security;
+revoke all on public.saved_stickers, public.reports from anon;
+grant select, insert, update, delete on public.saved_stickers to authenticated;
+grant select on public.reports to authenticated;
+
+-- Member reports a public sticker they do not own. hide_at gets a random 3–5 minute grace period.
+create or replace function public.create_sticker_report(p_target_id text, p_reason text, p_details text default null)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  me uuid := auth.uid();
+  st public.stickers%rowtype;
+  r public.reports%rowtype;
+  secs integer;
+begin
+  if me is null or not public.is_member() then
+    raise exception 'NOT_MEMBER';
+  end if;
+  if p_reason is null or p_reason not in ('sexual', 'bullying', 'hate', 'violence', 'spam', 'other') then
+    raise exception 'INVALID_REASON';
+  end if;
+  select * into st from public.stickers where id = p_target_id;
+  if not found or st.is_public is not true then
+    raise exception 'STICKER_NOT_FOUND';
+  end if;
+  if st.owner_id = me then
+    raise exception 'CANNOT_REPORT_OWN';
+  end if;
+  if exists (
+    select 1 from public.reports
+     where reporter_id = me and target_type = 'sticker' and target_id = p_target_id and status = 'open'
+  ) then
+    raise exception 'DUPLICATE_REPORT';
+  end if;
+  secs := 180 + floor(random() * 121)::integer;
+  insert into public.reports (
+    id, reporter_id, target_type, target_id, target_owner_id, reason, details,
+    sticker_name, sticker_media, sticker_kind, created_at, hide_at, status
+  ) values (
+    'rep-' || replace(gen_random_uuid()::text, '-', ''),
+    me, 'sticker', st.id, st.owner_id, p_reason, nullif(trim(coalesce(p_details, '')), ''),
+    st.name, st.media, st.kind, now(), now() + make_interval(secs => secs), 'open'
+  ) returning * into r;
+  return to_jsonb(r);
+end;
+$$;
+revoke all on function public.create_sticker_report(text, text, text) from public;
+grant execute on function public.create_sticker_report(text, text, text) to authenticated;
+
+-- Admin dismisses a report: the sticker becomes visible to the reporter again.
+create or replace function public.admin_dismiss_report(p_report_id text)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if not public.is_admin() then
+    raise exception 'FORBIDDEN';
+  end if;
+  update public.reports
+     set status = 'dismissed', resolved_at = now(), resolved_by = auth.uid()
+   where id = p_report_id and status = 'open';
+end;
+$$;
+revoke all on function public.admin_dismiss_report(text) from public;
+grant execute on function public.admin_dismiss_report(text) to authenticated;
+
+-- Admin removes the reported sticker from the community for everyone and closes all its open reports.
+create or replace function public.admin_remove_reported_sticker(p_report_id text)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  t_type text;
+  t_id text;
+begin
+  if not public.is_admin() then
+    raise exception 'FORBIDDEN';
+  end if;
+  select target_type, target_id into t_type, t_id from public.reports where id = p_report_id;
+  if t_id is null then
+    return;
+  end if;
+  if t_type = 'sticker' then
+    update public.stickers set is_public = false, published_at = null where id = t_id;
+  end if;
+  update public.reports
+     set status = 'removed', resolved_at = now(), resolved_by = auth.uid()
+   where target_type = t_type and target_id = t_id and status = 'open';
+end;
+$$;
+revoke all on function public.admin_remove_reported_sticker(text) from public;
+grant execute on function public.admin_remove_reported_sticker(text) to authenticated;
+
+-- Realtime for the new tables.
+alter table public.saved_stickers replica identity full;
+alter table public.reports replica identity full;
+do $$
+declare
+  t text;
+begin
+  foreach t in array array['saved_stickers', 'reports'] loop
+    if not exists (
+      select 1 from pg_publication_tables
+       where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = t
+    ) then
+      execute format('alter publication supabase_realtime add table public.%I', t);
+    end if;
+  end loop;
+end $$;

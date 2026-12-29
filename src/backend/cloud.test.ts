@@ -10,6 +10,8 @@ import {
   rowToGift,
   rowToMessage,
   rowToNotification,
+  rowToReport,
+  rowToSavedSticker,
   rowToSticker,
   type Row,
 } from './cloud';
@@ -88,7 +90,34 @@ describe('cloud mappers', () => {
     expect(rowToGift({ id: 'g2', type: 'card', template: 't', from_id: 'a', to_id: 'b', media: null }).media).toEqual([]);
 
     const s = rowToSticker({ id: 's1', owner_id: 'u1', name: 'Cat', media: 'sb:u1/x', created_at: '2026-12-28T10:00:00.000Z' });
-    expect(s).toEqual({ id: 's1', ownerId: 'u1', name: 'Cat', media: 'sb:u1/x', createdAt: Date.parse('2026-12-28T10:00:00.000Z') });
+    expect(s).toEqual({
+      id: 's1', ownerId: 'u1', name: 'Cat', media: 'sb:u1/x', createdAt: Date.parse('2026-12-28T10:00:00.000Z'),
+      kind: 'image', mime: 'image/png', isPublic: false,
+    });
+    const video = rowToSticker({
+      id: 's2', owner_id: 'u1', name: 'Loop', media: 'sb:u1/v', created_at: '2026-12-28T10:00:00.000Z',
+      kind: 'video', mime: 'video/webm', duration: 4.2, is_public: true, published_at: '2026-12-28T11:00:00.000Z',
+    });
+    expect(video).toMatchObject({ kind: 'video', mime: 'video/webm', duration: 4.2, isPublic: true, publishedAt: Date.parse('2026-12-28T11:00:00.000Z') });
+    const gifSticker = rowToSticker({ id: 's3', owner_id: 'u1', name: 'GIF', media: 'sb:u1/g', kind: 'gif', is_public: true });
+    expect(gifSticker).toMatchObject({ kind: 'gif', mime: 'image/gif', isPublic: true });
+
+    const saved = rowToSavedSticker({
+      id: 'sv1', owner_id: 'u1', name: 'Cat copy', media: 'sb:u2/x', kind: 'gif', mime: 'image/gif',
+      source_sticker_id: 's1', source_owner_id: 'u2', created_at: '2026-12-28T10:00:00.000Z',
+    });
+    expect(saved).toMatchObject({ id: 'sv1', ownerId: 'u1', media: 'sb:u2/x', kind: 'gif', sourceStickerId: 's1', sourceOwnerId: 'u2' });
+
+    const report = rowToReport({
+      id: 'r1', reporter_id: 'u1', target_type: 'sticker', target_id: 's1', target_owner_id: 'u2',
+      reason: 'spam', details: 'noise', sticker_name: 'Cat', sticker_media: 'sb:u2/x', sticker_kind: 'image',
+      created_at: '2026-12-28T10:00:00.000Z', hide_at: '2026-12-28T10:04:00.000Z', status: 'open', resolved_at: null, resolved_by: null,
+    });
+    expect(report).toMatchObject({
+      id: 'r1', reporterId: 'u1', targetType: 'sticker', targetId: 's1', targetOwnerId: 'u2', reason: 'spam', details: 'noise',
+      stickerName: 'Cat', stickerMedia: 'sb:u2/x', stickerKind: 'image', status: 'open',
+    });
+    expect(report.hideAt - report.createdAt).toBe(240000);
 
     const n = rowToNotification({
       id: 'n1',
@@ -153,6 +182,8 @@ class FakeDb {
     messages: [],
     gifts: [],
     stickers: [],
+    saved_stickers: [],
+    reports: [],
     notifications: [],
     devices: [],
     github_state: [],
@@ -335,6 +366,66 @@ class FakeClient {
       msg.reactions = reactions;
       return { data: reactions, error: null };
     }
+    if (fn === 'create_sticker_report' && this.session && args) {
+      const me = this.session.user.id;
+      const st = this.db.tables.stickers.find((x) => x.id === args.p_target_id);
+      if (!st || !st.is_public) return { data: null, error: { message: 'STICKER_NOT_FOUND' } };
+      if (st.owner_id === me) return { data: null, error: { message: 'CANNOT_REPORT_OWN' } };
+      if (this.db.tables.reports.some((r) => r.reporter_id === me && r.target_type === 'sticker' && r.target_id === st.id && r.status === 'open')) {
+        return { data: null, error: { message: 'DUPLICATE_REPORT' } };
+      }
+      const now = Date.now();
+      const row: Row = {
+        id: `rep-fake-${this.db.tables.reports.length}`,
+        reporter_id: me,
+        target_type: 'sticker',
+        target_id: st.id,
+        target_owner_id: st.owner_id,
+        reason: args.p_reason,
+        details: args.p_details ?? null,
+        sticker_name: st.name,
+        sticker_media: st.media,
+        sticker_kind: st.kind ?? 'image',
+        created_at: new Date(now).toISOString(),
+        hide_at: new Date(now + 240000).toISOString(),
+        status: 'open',
+        resolved_at: null,
+        resolved_by: null,
+      };
+      this.db.tables.reports.push(row);
+      return { data: row, error: null };
+    }
+    if (fn === 'admin_dismiss_report' && this.session && args) {
+      const p = this.db.tables.profiles.find((x) => x.id === this.session!.user.id);
+      if (!p?.is_admin) return { data: null, error: { message: 'FORBIDDEN' } };
+      const rep = this.db.tables.reports.find((r) => r.id === args.p_report_id && r.status === 'open');
+      if (rep) {
+        rep.status = 'dismissed';
+        rep.resolved_at = new Date().toISOString();
+        rep.resolved_by = this.session.user.id;
+      }
+      return { data: null, error: null };
+    }
+    if (fn === 'admin_remove_reported_sticker' && this.session && args) {
+      const p = this.db.tables.profiles.find((x) => x.id === this.session!.user.id);
+      if (!p?.is_admin) return { data: null, error: { message: 'FORBIDDEN' } };
+      const rep = this.db.tables.reports.find((r) => r.id === args.p_report_id);
+      if (rep) {
+        const st = this.db.tables.stickers.find((x) => x.id === rep.target_id);
+        if (st) {
+          st.is_public = false;
+          st.published_at = null;
+        }
+        for (const r of this.db.tables.reports) {
+          if (r.target_type === rep.target_type && r.target_id === rep.target_id && r.status === 'open') {
+            r.status = 'removed';
+            r.resolved_at = new Date().toISOString();
+            r.resolved_by = this.session.user.id;
+          }
+        }
+      }
+      return { data: null, error: null };
+    }
     if (fn === 'notify_partner_online' && this.session) {
       const me = this.session.user.id;
       const other = this.db.tables.profiles.find((p) => p.id !== me);
@@ -419,8 +510,8 @@ describe('CloudBackend against an in-memory fake', () => {
       { id: MALAK_ID, email: '6oo6il@memories.local', password: 'Malak@2026', user_metadata: { nickname: 'Malak' } },
     ];
     db.tables.profiles = [
-      { id: HOZY_ID, username: 'hozy_501', nickname: 'Hozy', avatar: '🌙', accent: '#0ea5e9', created_at: '2026-12-28T09:00:00.000Z', must_change_password: false, password_changed_at: '2026-12-28T09:00:00.000Z', last_seen_at: null },
-      { id: MALAK_ID, username: '6oo6il', nickname: 'Malak', avatar: '🌸', accent: '#ec4899', created_at: '2026-12-28T09:05:00.000Z', must_change_password: true, password_changed_at: null, last_seen_at: null },
+      { id: HOZY_ID, username: 'hozy_501', nickname: 'Hozy', avatar: '🌙', accent: '#0ea5e9', created_at: '2026-12-28T09:00:00.000Z', must_change_password: false, password_changed_at: '2026-12-28T09:00:00.000Z', last_seen_at: null, is_admin: true },
+      { id: MALAK_ID, username: '6oo6il', nickname: 'Malak', avatar: '🌸', accent: '#ec4899', created_at: '2026-12-28T09:05:00.000Z', must_change_password: true, password_changed_at: null, last_seen_at: null, is_admin: false },
     ];
     db.tables.user_settings = [
       { user_id: HOZY_ID, data: { lang: 'ar', theme: 'light', chat: { bgColor: '', bubbleColor: '#0fb5d6', bgBlur: 35 }, notifications: { message: true, media: true, gift: true, surprise: true, online: true, sound: true } } },
@@ -650,5 +741,62 @@ describe('CloudBackend against an in-memory fake', () => {
     // plain / local refs pass through
     expect(await malak.resolveMediaUrl('data:image/png;base64,AAA')).toBe('data:image/png;base64,AAA');
     expect(await malak.resolveMediaUrl('media:m-1')).toBe('media:m-1');
+  });
+
+  it('publishes stickers, keeps saved copies and runs the report moderation flow', async () => {
+    await hozy.login('hozy_501', 'Hozy@Memories2026');
+    await malak.login('6oo6il', 'Malak@2026');
+    expect(hozy.getDb().users.find((u) => u.id === HOZY_ID)?.isAdmin).toBe(true);
+    expect(malak.getDb().users.find((u) => u.id === MALAK_ID)?.isAdmin).toBe(false);
+
+    const st = await malak.saveSticker(MALAK_ID, 'Loop', 'sb:u/v', { kind: 'video', mime: 'video/webm', duration: 3.2 });
+    expect(st).toMatchObject({ kind: 'video', mime: 'video/webm', duration: 3.2, isPublic: false });
+    expect(st.publishedAt).toBeUndefined();
+    await malak.updateStickerPublish(st.id, MALAK_ID, true);
+    expect(db.tables.stickers[0]).toMatchObject({ is_public: true, kind: 'video' });
+    expect(malak.getDb().stickers.find((s) => s.id === st.id)?.publishedAt).toBeGreaterThan(0);
+    // someone else cannot unpublish it
+    await hozy.updateStickerPublish(st.id, HOZY_ID, false);
+    expect(db.tables.stickers[0].is_public).toBe(true);
+
+    // Hozy saves a copy to his Saved list
+    await hozy.updateSettings(HOZY_ID, (s) => s); // refresh snapshot
+    expect(hozy.getDb().stickers.find((s) => s.id === st.id)?.isPublic).toBe(true);
+    const saved = await hozy.saveSavedSticker(HOZY_ID, {
+      name: 'Saved loop', media: st.media, kind: 'video', mime: 'video/webm', duration: 3.2,
+      sourceStickerId: st.id, sourceOwnerId: MALAK_ID,
+    });
+    expect(saved).toMatchObject({ ownerId: HOZY_ID, sourceStickerId: st.id, sourceOwnerId: MALAK_ID, kind: 'video', duration: 3.2 });
+    expect(malak.getDb().savedStickers).toHaveLength(0); // RLS: Malak does not see Hozy's saved copy
+    await malak.deleteSavedSticker(saved.id, MALAK_ID); // not owner → no-op
+    expect(db.tables.saved_stickers).toHaveLength(1);
+
+    // Malak cannot report her own sticker; Hozy reports it and duplicate is blocked
+    await expect(malak.createReport(MALAK_ID, { targetType: 'sticker', targetId: st.id, reason: 'spam' })).rejects.toThrow('CANNOT_REPORT_OWN');
+    const rep = await hozy.createReport(HOZY_ID, { targetType: 'sticker', targetId: st.id, reason: 'spam', details: '  noisy  ' });
+    expect(rep).toMatchObject({ reporterId: HOZY_ID, targetId: st.id, targetOwnerId: MALAK_ID, reason: 'spam', details: 'noisy', stickerName: 'Loop', stickerKind: 'video', status: 'open' });
+    expect(rep.hideAt - rep.createdAt).toBeGreaterThanOrEqual(180000);
+    expect(rep.hideAt - rep.createdAt).toBeLessThanOrEqual(300000);
+    await expect(hozy.createReport(HOZY_ID, { targetType: 'sticker', targetId: st.id, reason: 'spam' })).rejects.toThrow('DUPLICATE_REPORT');
+
+    // Only the admin can dismiss; after dismissal Hozy can report again
+    await expect(malak.dismissReport(rep.id, MALAK_ID)).rejects.toThrow('FORBIDDEN');
+    await hozy.dismissReport(rep.id, HOZY_ID);
+    expect(db.tables.reports[0]).toMatchObject({ status: 'dismissed', resolved_by: HOZY_ID });
+    const rep2 = await hozy.createReport(HOZY_ID, { targetType: 'sticker', targetId: st.id, reason: 'violence' });
+    expect(rep2.id).not.toBe(rep.id);
+
+    // Admin removes the sticker from the community for everyone; saved copy rows survive
+    await expect(malak.removeReportedSticker(rep2.id, MALAK_ID)).rejects.toThrow('FORBIDDEN');
+    await hozy.removeReportedSticker(rep2.id, HOZY_ID);
+    expect(db.tables.stickers[0]).toMatchObject({ is_public: false, published_at: null });
+    expect(db.tables.reports.find((r) => r.id === rep2.id)).toMatchObject({ status: 'removed' });
+    expect(db.tables.saved_stickers).toHaveLength(1);
+    // unknown sticker cannot be reported
+    await expect(hozy.createReport(HOZY_ID, { targetType: 'sticker', targetId: 'missing', reason: 'spam' })).rejects.toThrow('STICKER_NOT_FOUND');
+
+    // remove own saved copy works
+    await hozy.deleteSavedSticker(saved.id, HOZY_ID);
+    expect(db.tables.saved_stickers).toHaveLength(0);
   });
 });

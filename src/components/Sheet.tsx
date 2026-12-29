@@ -1,6 +1,7 @@
 import { useEffect, type ReactNode } from 'react';
 import { X } from 'lucide-react';
 import { cx } from '../lib/utils';
+import { Portal } from './Portal';
 
 interface SheetProps {
   open: boolean;
@@ -25,7 +26,7 @@ export function Sheet({ open, onClose, title, sub, children, bare, wide }: Sheet
 
   if (!open) return null;
   return (
-    <>
+    <Portal>
       <div className="scrim" onClick={onClose} />
       <div className="sheet-wrap" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
         <div className={cx('sheet thin-scroll', wide && 'max-w-[720px]')} role="dialog" aria-modal="true">
@@ -44,7 +45,7 @@ export function Sheet({ open, onClose, title, sub, children, bare, wide }: Sheet
           {children}
         </div>
       </div>
-    </>
+    </Portal>
   );
 }
 

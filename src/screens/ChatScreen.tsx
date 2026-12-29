@@ -30,6 +30,8 @@ import { Avatar } from '../components/Avatar';
 import { Sheet, ConfirmDialog } from '../components/Sheet';
 import { useMediaUrl, resolveRefToBlob } from '../lib/useMediaUrl';
 import { uploadBlob } from '../lib/mediaStore';
+import { StickerMedia } from '../components/StickerMedia';
+import { stickerMimeOf } from '../lib/stickers';
 import { bytes, clamp, cx, hexToRgb, isLightColor, isBigEmoji, seconds, uid } from '../lib/utils';
 import { formatDayLabel, formatRelative, formatTime } from '../lib/format';
 import type { Message } from '../backend/types';
@@ -492,11 +494,11 @@ export function ChatScreen() {
                 className="checker rounded-2xl p-1.5 border-0 aspect-square grid place-items-center transition-transform active:scale-90"
                 onClick={async () => {
                   setStickersOpen(false);
-                  await doSend({ kind: 'sticker', media: st.media });
+                  await doSend({ kind: 'sticker', media: st.media, mime: stickerMimeOf(st) });
                 }}
                 title={st.name}
               >
-                <img src={st.media} alt={st.name} className="max-w-full max-h-full" />
+                <StickerMedia media={st.media} kind={st.kind} mime={st.mime} alt={st.name} />
               </button>
             ))}
           </div>
@@ -655,7 +657,20 @@ function MessageBubble(props: BubbleProps) {
 
           {m.kind === 'sticker' &&
             (mediaUrl ? (
-              <img src={mediaUrl} alt={tr('msgSticker')} style={{ width: 132, height: 132, objectFit: 'contain', display: 'block' }} draggable={false} />
+              m.mime?.startsWith('video/') ? (
+                <video
+                  src={mediaUrl}
+                  style={{ width: 132, height: 132, objectFit: 'contain', display: 'block' }}
+                  autoPlay
+                  loop
+                  muted
+                  playsInline
+                  preload="auto"
+                  data-testid="chat-video-sticker"
+                />
+              ) : (
+                <img src={mediaUrl} alt={tr('msgSticker')} style={{ width: 132, height: 132, objectFit: 'contain', display: 'block' }} draggable={false} />
+              )
             ) : (
               <span className="text-xs opacity-70">{tr('imageLoadError')}</span>
             ))}

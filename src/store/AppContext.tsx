@@ -16,7 +16,12 @@ import type {
   Message,
   NewGiftInput,
   NewMessageInput,
+  NewReportInput,
+  NewSavedStickerInput,
+  Report,
+  SavedSticker,
   Sticker,
+  StickerOptions,
   User,
   UserSettings,
 } from '../backend/types';
@@ -29,7 +34,7 @@ import { useI18n } from '../i18n';
 import { playChime } from '../lib/sound';
 import { platformName } from '../lib/utils';
 
-export type Tab = 'home' | 'chat' | 'gifts' | 'stickers' | 'settings';
+export type Tab = 'home' | 'chat' | 'gifts' | 'stickers' | 'settings' | 'dashboard';
 
 export interface Toast {
   id: number;
@@ -82,8 +87,14 @@ interface AppContextValue {
   markNotificationRead: (id: string) => Promise<void>;
   markAllNotificationsRead: () => Promise<void>;
   clearNotifications: () => Promise<void>;
-  saveSticker: (name: string, media: string) => Promise<Sticker>;
+  saveSticker: (name: string, media: string, opts?: StickerOptions) => Promise<Sticker>;
+  updateStickerPublish: (id: string, publish: boolean) => Promise<void>;
   deleteSticker: (id: string) => Promise<void>;
+  saveSavedSticker: (input: NewSavedStickerInput) => Promise<SavedSticker>;
+  deleteSavedSticker: (id: string) => Promise<void>;
+  createReport: (input: NewReportInput) => Promise<Report>;
+  dismissReport: (id: string) => Promise<void>;
+  removeReportedSticker: (id: string) => Promise<void>;
   setDevicePush: (push: boolean) => Promise<void>;
   resetDemo: () => Promise<void>;
   playTestNotification: () => void;
@@ -470,9 +481,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [backend, freshUser]);
 
   const saveSticker = useCallback(
-    async (name: string, media: string) => {
+    async (name: string, media: string, opts?: StickerOptions) => {
       if (!freshUser) throw new Error('NOT_LOGGED_IN');
-      return backend.saveSticker(freshUser.id, name, media);
+      return backend.saveSticker(freshUser.id, name, media, opts);
+    },
+    [backend, freshUser]
+  );
+
+  const updateStickerPublish = useCallback(
+    async (id: string, publish: boolean) => {
+      if (!freshUser) return;
+      await backend.updateStickerPublish(id, freshUser.id, publish);
     },
     [backend, freshUser]
   );
@@ -481,6 +500,46 @@ export function AppProvider({ children }: { children: ReactNode }) {
     async (id: string) => {
       if (!freshUser) return;
       await backend.deleteSticker(id, freshUser.id);
+    },
+    [backend, freshUser]
+  );
+
+  const saveSavedSticker = useCallback(
+    async (input: NewSavedStickerInput) => {
+      if (!freshUser) throw new Error('NOT_LOGGED_IN');
+      return backend.saveSavedSticker(freshUser.id, input);
+    },
+    [backend, freshUser]
+  );
+
+  const deleteSavedSticker = useCallback(
+    async (id: string) => {
+      if (!freshUser) return;
+      await backend.deleteSavedSticker(id, freshUser.id);
+    },
+    [backend, freshUser]
+  );
+
+  const createReport = useCallback(
+    async (input: NewReportInput) => {
+      if (!freshUser) throw new Error('NOT_LOGGED_IN');
+      return backend.createReport(freshUser.id, input);
+    },
+    [backend, freshUser]
+  );
+
+  const dismissReport = useCallback(
+    async (id: string) => {
+      if (!freshUser) throw new Error('NOT_LOGGED_IN');
+      await backend.dismissReport(id, freshUser.id);
+    },
+    [backend, freshUser]
+  );
+
+  const removeReportedSticker = useCallback(
+    async (id: string) => {
+      if (!freshUser) throw new Error('NOT_LOGGED_IN');
+      await backend.removeReportedSticker(id, freshUser.id);
     },
     [backend, freshUser]
   );
@@ -557,7 +616,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
     markAllNotificationsRead,
     clearNotifications,
     saveSticker,
+    updateStickerPublish,
     deleteSticker,
+    saveSavedSticker,
+    deleteSavedSticker,
+    createReport,
+    dismissReport,
+    removeReportedSticker,
     setDevicePush,
     resetDemo,
     playTestNotification,

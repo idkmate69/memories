@@ -13,6 +13,8 @@ export interface User {
   mustChangePassword?: boolean;
   /** mock backend: set once the user chooses their own password */
   passwordChangedAt?: number;
+  /** Admin flag (Hozy). Cloud: profiles.is_admin, not editable by members. */
+  isAdmin?: boolean;
 }
 
 export interface ChatPrefs {
@@ -92,12 +94,83 @@ export interface Gift {
   github?: GitHubInfo;
 }
 
+export type StickerKind = 'image' | 'gif' | 'video';
+
 export interface Sticker {
   id: string;
   ownerId: string;
   name: string;
   media: string;
   createdAt: number;
+  kind: StickerKind;
+  mime?: string;
+  duration?: number;
+  /** published to the community list */
+  isPublic: boolean;
+  publishedAt?: number;
+}
+
+export interface StickerOptions {
+  kind?: StickerKind;
+  mime?: string;
+  duration?: number;
+  /** publish to the community immediately after saving */
+  publish?: boolean;
+}
+
+/** A user-owned copy in the Saved list. Survives unpublish/delete of the original. */
+export interface SavedSticker {
+  id: string;
+  ownerId: string;
+  name: string;
+  media: string;
+  kind: StickerKind;
+  mime?: string;
+  duration?: number;
+  createdAt: number;
+  /** original community sticker id this was saved from */
+  sourceStickerId?: string;
+  sourceOwnerId?: string;
+}
+
+export interface NewSavedStickerInput {
+  name: string;
+  media: string;
+  kind?: StickerKind;
+  mime?: string;
+  duration?: number;
+  sourceStickerId?: string;
+  sourceOwnerId?: string;
+}
+
+export type ReportTargetType = 'sticker' | 'message' | 'gift' | 'account';
+export type ReportReason = 'sexual' | 'bullying' | 'hate' | 'violence' | 'spam' | 'other';
+export type ReportStatus = 'open' | 'dismissed' | 'removed';
+
+export interface Report {
+  id: string;
+  reporterId: string;
+  targetType: ReportTargetType;
+  targetId: string;
+  targetOwnerId?: string;
+  reason: ReportReason;
+  details?: string;
+  // snapshot so the admin still sees what was reported after an edit/delete
+  stickerName?: string;
+  stickerMedia?: string;
+  stickerKind?: StickerKind;
+  createdAt: number;
+  hideAt: number;
+  status: ReportStatus;
+  resolvedAt?: number;
+  resolvedBy?: string;
+}
+
+export interface NewReportInput {
+  targetType: ReportTargetType;
+  targetId: string;
+  reason: ReportReason;
+  details?: string;
 }
 
 export interface AppNotification {
@@ -140,6 +213,8 @@ export interface DBShape {
   messages: Message[];
   gifts: Gift[];
   stickers: Sticker[];
+  savedStickers: SavedSticker[];
+  reports: Report[];
   notifications: AppNotification[];
   devices: Device[];
   invites: Invite[];

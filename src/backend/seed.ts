@@ -130,6 +130,7 @@ export async function createSeedDb(): Promise<DBShape> {
         accent: '#0ea5e9',
         createdAt: now - 200 * 86400000,
         passwordHash: hozyHash,
+        isAdmin: true,
       },
       {
         id: 'malak',
@@ -140,6 +141,7 @@ export async function createSeedDb(): Promise<DBShape> {
         createdAt: now - 200 * 86400000,
         passwordHash: malakHash,
         mustChangePassword: true,
+        isAdmin: false,
       },
     ],
     chats: [{ id: chatId, participants: ['hozy', 'malak'] }],
@@ -196,9 +198,17 @@ export async function createSeedDb(): Promise<DBShape> {
       },
     ],
     stickers: [
-      { id: 'stk-seed-1', ownerId: 'hozy', name: 'قلب منور', media: SEED_IMAGES.heartSticker, createdAt: now - 3 * 3600000 },
-      { id: 'stk-seed-2', ownerId: 'malak', name: 'سپاركل', media: SEED_IMAGES.sparkleSticker, createdAt: now - 2 * 3600000 },
+      {
+        id: 'stk-seed-1', ownerId: 'hozy', name: 'قلب منور', media: SEED_IMAGES.heartSticker,
+        createdAt: now - 3 * 3600000, kind: 'image', mime: 'image/svg+xml', isPublic: true, publishedAt: now - 3 * 3600000,
+      },
+      {
+        id: 'stk-seed-2', ownerId: 'malak', name: 'سپاركل', media: SEED_IMAGES.sparkleSticker,
+        createdAt: now - 2 * 3600000, kind: 'image', mime: 'image/svg+xml', isPublic: true, publishedAt: now - 2 * 3600000,
+      },
     ],
+    savedStickers: [],
+    reports: [],
     notifications: [
       {
         id: 'ntf-seed-1', userId: 'malak', kind: 'gift', actorId: 'hozy', giftId: 'gift-seed-1', createdAt: now - 25 * min, readAt: null,

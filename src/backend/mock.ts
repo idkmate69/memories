@@ -6,7 +6,12 @@ import type {
   Message,
   NewGiftInput,
   NewMessageInput,
+  NewReportInput,
+  NewSavedStickerInput,
+  Report,
+  SavedSticker,
   Sticker,
+  StickerOptions,
   User,
   UserSettings,
 } from './types';
@@ -50,8 +55,14 @@ export interface Backend {
   markGithubRead(userId: string, remoteId: string): Promise<void>;
   notifyOnline(userId: string, actorId: string): Promise<void>;
   hideGithubGift(userId: string, remoteId: string): Promise<void>;
-  saveSticker(ownerId: string, name: string, media: string): Promise<Sticker>;
+  saveSticker(ownerId: string, name: string, media: string, opts?: StickerOptions): Promise<Sticker>;
+  updateStickerPublish(id: string, ownerId: string, publish: boolean): Promise<void>;
   deleteSticker(id: string, ownerId: string): Promise<void>;
+  saveSavedSticker(ownerId: string, input: NewSavedStickerInput): Promise<SavedSticker>;
+  deleteSavedSticker(id: string, ownerId: string): Promise<void>;
+  createReport(reporterId: string, input: NewReportInput): Promise<Report>;
+  dismissReport(reportId: string, adminId: string): Promise<void>;
+  removeReportedSticker(reportId: string, adminId: string): Promise<void>;
   setDevicePush(userId: string, deviceId: string, push: boolean): Promise<void>;
   resetDemo(): Promise<void>;
   /** Resolve a stored media reference to something displayable (mock refs are local; cloud refs are signed). */
@@ -166,6 +177,35 @@ export class MockBackend implements Backend {
     if (!Array.isArray(this.db.devices)) {
       this.db.devices = [];
       changed = true;
+    }
+    if (!Array.isArray(this.db.savedStickers)) {
+      this.db.savedStickers = [];
+      changed = true;
+    }
+    if (!Array.isArray(this.db.reports)) {
+      this.db.reports = [];
+      changed = true;
+    }
+    for (const u of this.db.users) {
+      const admin = u.id === 'hozy';
+      if (!!u.isAdmin !== admin) {
+        u.isAdmin = admin;
+        changed = true;
+      }
+    }
+    for (const st of this.db.stickers) {
+      if (!st.kind) {
+        st.kind = 'image';
+        changed = true;
+      }
+      if (typeof st.isPublic !== 'boolean') {
+        st.isPublic = false;
+        changed = true;
+      }
+      if (!st.mime) {
+        st.mime = st.kind === 'video' ? 'video/webm' : st.kind === 'gif' ? 'image/gif' : 'image/png';
+        changed = true;
+      }
     }
     for (const d of seedDevices(Date.now())) {
       if (!this.db.devices.some((x) => x.id === d.id)) {
@@ -616,17 +656,137 @@ export class MockBackend implements Backend {
     this.persist();
   }
 
-  async saveSticker(ownerId: string, name: string, media: string): Promise<Sticker> {
-    const st: Sticker = { id: uid('stk'), ownerId, name: name.trim() || 'Sticker', media, createdAt: Date.now() };
+  async saveSticker(ownerId: string, name: string, media: string, opts: StickerOptions = {}): Promise<Sticker> {
+    const now = Date.now();
+    const kind = opts.kind ?? 'image';
+    const publish = opts.publish === true;
+    const st: Sticker = {
+      id: uid('stk'),
+      ownerId,
+      name: name.trim() || 'Sticker',
+      media,
+      createdAt: now,
+      kind,
+      mime: opts.mime ?? (kind === 'video' ? 'video/webm' : kind === 'gif' ? 'image/gif' : 'image/png'),
+      duration: opts.duration,
+      isPublic: publish,
+      publishedAt: publish ? now : undefined,
+    };
     this.db.stickers.push(st);
     this.persist();
-    return st;
+    return this.db.stickers.find((s) => s.id === st.id) ?? st;
+  }
+
+  async updateStickerPublish(id: string, ownerId: string, publish: boolean): Promise<void> {
+    const st = this.db.stickers.find((s) => s.id === id && s.ownerId === ownerId);
+    if (!st) return;
+    if (publish) {
+      if (st.isPublic && st.publishedAt) return;
+      st.isPublic = true;
+      st.publishedAt = Date.now();
+    } else {
+      if (!st.isPublic) return;
+      st.isPublic = false;
+      delete st.publishedAt;
+    }
+    this.persist();
   }
 
   async deleteSticker(id: string, ownerId: string): Promise<void> {
     const before = this.db.stickers.length;
     this.db.stickers = this.db.stickers.filter((s) => !(s.id === id && s.ownerId === ownerId));
     if (before !== this.db.stickers.length) this.persist();
+  }
+
+  async saveSavedSticker(ownerId: string, input: NewSavedStickerInput): Promise<SavedSticker> {
+    const kind = input.kind ?? 'image';
+    const saved: SavedSticker = {
+      id: uid('sav'),
+      ownerId,
+      name: input.name.trim() || 'Sticker',
+      media: input.media,
+      kind,
+      mime: input.mime ?? (kind === 'video' ? 'video/webm' : kind === 'gif' ? 'image/gif' : 'image/png'),
+      duration: input.duration,
+      createdAt: Date.now(),
+      sourceStickerId: input.sourceStickerId,
+      sourceOwnerId: input.sourceOwnerId,
+    };
+    this.db.savedStickers.push(saved);
+    this.persist();
+    return this.db.savedStickers.find((s) => s.id === saved.id) ?? saved;
+  }
+
+  async deleteSavedSticker(id: string, ownerId: string): Promise<void> {
+    const before = this.db.savedStickers.length;
+    this.db.savedStickers = this.db.savedStickers.filter((s) => !(s.id === id && s.ownerId === ownerId));
+    if (before !== this.db.savedStickers.length) this.persist();
+  }
+
+  private requireAdmin(adminId: string): void {
+    const u = this.db.users.find((x) => x.id === adminId);
+    if (!u?.isAdmin) throw new Error('FORBIDDEN');
+  }
+
+  async createReport(reporterId: string, input: NewReportInput): Promise<Report> {
+    if (input.targetType !== 'sticker') throw new Error('UNSUPPORTED_REPORT');
+    const target = this.db.stickers.find((s) => s.id === input.targetId);
+    if (!target || !target.isPublic) throw new Error('STICKER_NOT_FOUND');
+    if (target.ownerId === reporterId) throw new Error('CANNOT_REPORT_OWN');
+    const existing = this.db.reports.find(
+      (r) => r.reporterId === reporterId && r.targetType === input.targetType && r.targetId === input.targetId && r.status === 'open'
+    );
+    if (existing) throw new Error('DUPLICATE_REPORT');
+    const now = Date.now();
+    const hideAt = now + (180 + Math.floor(Math.random() * 121)) * 1000;
+    const report: Report = {
+      id: uid('rep'),
+      reporterId,
+      targetType: 'sticker',
+      targetId: target.id,
+      targetOwnerId: target.ownerId,
+      reason: input.reason,
+      details: input.details?.trim().slice(0, 500) || undefined,
+      stickerName: target.name,
+      stickerMedia: target.media,
+      stickerKind: target.kind,
+      createdAt: now,
+      hideAt,
+      status: 'open',
+    };
+    this.db.reports.push(report);
+    this.persist();
+    return this.db.reports.find((r) => r.id === report.id) ?? report;
+  }
+
+  async dismissReport(reportId: string, adminId: string): Promise<void> {
+    this.requireAdmin(adminId);
+    const report = this.db.reports.find((r) => r.id === reportId);
+    if (!report || report.status !== 'open') return;
+    report.status = 'dismissed';
+    report.resolvedAt = Date.now();
+    report.resolvedBy = adminId;
+    this.persist();
+  }
+
+  async removeReportedSticker(reportId: string, adminId: string): Promise<void> {
+    this.requireAdmin(adminId);
+    const report = this.db.reports.find((r) => r.id === reportId);
+    if (!report) return;
+    const now = Date.now();
+    const target = this.db.stickers.find((s) => s.id === report.targetId);
+    if (target) {
+      target.isPublic = false;
+      delete target.publishedAt;
+    }
+    for (const r of this.db.reports) {
+      if (r.targetType === report.targetType && r.targetId === report.targetId && r.status === 'open') {
+        r.status = 'removed';
+        r.resolvedAt = now;
+        r.resolvedBy = adminId;
+      }
+    }
+    this.persist();
   }
 
   async setDevicePush(userId: string, deviceId: string, push: boolean): Promise<void> {
@@ -669,6 +829,8 @@ function emptyDb(): DBShape {
     messages: [],
     gifts: [],
     stickers: [],
+    savedStickers: [],
+    reports: [],
     notifications: [],
     devices: [],
     invites: [],

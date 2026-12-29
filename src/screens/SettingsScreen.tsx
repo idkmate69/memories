@@ -35,7 +35,7 @@ import { fileToSmallDataUrl } from '../lib/utils';
 import type { ThemePref } from '../backend/types';
 
 const EMOJIS = ['🌙', '🌸', '💙', '🦋', '🌷', '✨', '🌹', '🍓', '🧸', '🐱', '🕊️', '💎', '🌊', '☕', '🎧', '🍫'];
-const APP_VERSION = '1.0.0';
+const APP_VERSION = '1.2.0';
 
 interface Props {
   onBell: () => void;
@@ -193,6 +193,26 @@ export function SettingsScreen({ onBell }: Props) {
       <ScreenHeader title={t('settingsTitle')} sub={t('settingsSub')} emoji="⚙️" onBell={onBell} />
 
       <div className="mt-4 flex flex-col gap-4">
+        {/* ---------------- Admin: control panel (admin only) ---------------- */}
+        {user.isAdmin && (
+          <button
+            type="button"
+            className="card w-full p-4 flex items-center gap-3.5 text-start"
+            onClick={() => setTab('dashboard')}
+            data-testid="settings-dashboard-card"
+            style={{ background: 'linear-gradient(135deg, rgba(15,181,214,.14), rgba(124,58,237,.14))', border: '1px solid var(--line-2)' }}
+          >
+            <span className="row-icon shrink-0" style={{ background: 'linear-gradient(135deg, var(--accent), #7c3aed)', color: '#fff' }}>
+              <ShieldCheck size={20} />
+            </span>
+            <span className="flex-1 min-w-0">
+              <span className="block text-[14.5px] font-extrabold">{t('dashCardTitle')}</span>
+              <span className="block text-[11.5px] muted font-semibold leading-5 mt-0.5">{t('dashCardBody')}</span>
+            </span>
+            <span className="pill pill-accent shrink-0">{t('dashCardOpen')}</span>
+          </button>
+        )}
+
         {/* ---------------- Profile ---------------- */}
         <section className="card p-4 sm:p-5">
           <div className="flex items-center gap-2 mb-4">

@@ -7,6 +7,7 @@ import {
   LogOut,
   MessageCircle,
   Settings as SettingsIcon,
+  ShieldCheck,
   Sparkles,
   Sticker as StickerIcon,
 } from 'lucide-react';
@@ -18,6 +19,7 @@ import { ChatScreen } from './screens/ChatScreen';
 import { GiftsScreen } from './screens/GiftsScreen';
 import { StickersScreen } from './screens/StickersScreen';
 import { SettingsScreen } from './screens/SettingsScreen';
+import { DashboardScreen } from './screens/DashboardScreen';
 import { NotificationsScreen } from './screens/NotificationsScreen';
 import { GiftViewScreen } from './screens/GiftViewScreen';
 import { GiftComposer } from './screens/GiftComposer';
@@ -72,6 +74,11 @@ function AppShell() {
     setPrefillGift(null);
   }, [me?.id]);
 
+  // the control panel is admin-only: leave it if the account is not an admin
+  useEffect(() => {
+    if (tab === 'dashboard' && !user?.isAdmin) setTab('home');
+  }, [tab, user?.isAdmin, setTab]);
+
   if (!user) return <LoginScreen />;
 
   const openGift = (kind: 'local' | 'github', gift: Gift | GitHubGift) => {
@@ -105,6 +112,8 @@ function AppShell() {
         return <StickersScreen onBell={() => setNotifOpen(true)} />;
       case 'settings':
         return <SettingsScreen onBell={() => setNotifOpen(true)} />;
+      case 'dashboard':
+        return <DashboardScreen onBell={() => setNotifOpen(true)} />;
     }
   };
 
@@ -136,6 +145,12 @@ function AppShell() {
                 </button>
               );
             })}
+            {user.isAdmin && (
+              <button className={cx('side-link', tab === 'dashboard' && 'active')} onClick={() => setTab('dashboard')} data-testid="nav-dashboard">
+                <ShieldCheck size={19} />
+                <span>{t('dashNav')}</span>
+              </button>
+            )}
           </nav>
 
           <div className="mt-5 rounded-[22px] p-3.5 relative overflow-hidden" style={{ background: 'linear-gradient(140deg, rgba(15,181,214,.12), rgba(255,92,141,.12))', border: '1px solid var(--line)' }}>

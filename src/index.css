@@ -1838,3 +1838,48 @@ input[type="range"].range::-webkit-slider-thumb {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* ---------- stickers 2.0 ---------- */
+.sticker-tile {
+  -webkit-touch-callout: none;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: manipulation;
+  cursor: pointer;
+  transition: transform 0.15s;
+}
+.sticker-tile:active {
+  transform: scale(0.96);
+}
+.sticker-tile:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.sticker-media {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+  pointer-events: none;
+}
+.sticker-media-pending {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.sticker-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 16px;
+  text-align: start;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  transition: background 0.15s;
+}
+.sticker-menu-item:hover {
+  background: var(--surface-2);
+}
